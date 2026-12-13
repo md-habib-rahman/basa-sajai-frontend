@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { createProduct, updateProduct } from "../../api/products.api";
-
+import { createProduct, updateProduct } from "../../lib/api-client";
 export const ProductModal = ({ isOpen, onClose, productToEdit = null }) => {
   const queryClient = useQueryClient();
 

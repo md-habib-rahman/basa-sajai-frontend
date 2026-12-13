@@ -1,23 +1,34 @@
-import React from "react";
-import { Link, useLocation } from "react-router";
+import React, { useState } from "react";
 import {
   FiActivity,
   FiRefreshCw,
   FiPackage,
   FiTruck,
-  FiCreditCard,
-  FiTrendingUp,
 } from "react-icons/fi";
 
+import QuickOrderModal from "../orders/QuickOrderModal";
+// import ProductModal from "../inventory/ProductModal";
+
 const SHORTCUTS = [
-  { label: "Inventory", href: "/inventory", icon: FiPackage },
-  { label: "Order Management", href: "/orders-steadfast-api", icon: FiTruck },
-  { label: "Balance & Bank", href: "/bank", icon: FiCreditCard },
-  { label: "Investment Ledger", href: "/investments", icon: FiTrendingUp },
+//   {
+//     id: "inventory",
+//     label: "Add Inventory",
+//     component: ProductModal,
+//     icon: FiPackage,
+//   },
+  {
+    id: "order",
+    label: "Create Order",
+    component: QuickOrderModal,
+    icon: FiTruck,
+  },
 ];
 
 export default function DashboardHeader({ onRefresh, isRefetching }) {
-  const { pathname } = useLocation();
+  const [activeModalId, setActiveModalId] = useState(null);
+
+  const activeShortcut = SHORTCUTS.find((item) => item.id === activeModalId);
+  const ActiveModal = activeShortcut?.component;
 
   return (
     <div className="flex flex-col gap-4 pb-3 border-b border-slate-100">
@@ -45,18 +56,18 @@ export default function DashboardHeader({ onRefresh, isRefetching }) {
         </button>
       </div>
 
-      {/* Shortcut navigation */}
+      {/* Shortcut action buttons */}
       <nav
         aria-label="Dashboard shortcuts"
         className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {SHORTCUTS.map(({ label, href, icon: Icon }) => {
-          const active = pathname === href;
+        {SHORTCUTS.map(({ id, label, icon: Icon }) => {
+          const active = activeModalId === id;
           return (
-            <Link
-              key={href}
-              to={href}
-              aria-current={active ? "page" : undefined}
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveModalId(id)}
               className={`inline-flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 active
                   ? "bg-emerald-50 text-emerald-700 border-emerald-200"
@@ -65,10 +76,19 @@ export default function DashboardHeader({ onRefresh, isRefetching }) {
             >
               <Icon className="w-3.5 h-3.5" />
               {label}
-            </Link>
+            </button>
           );
         })}
       </nav>
+
+      {/* Render active modal */}
+      {ActiveModal && (
+        <ActiveModal
+          isOpen={true}
+          onClose={() => setActiveModalId(null)}
+          onSaved={onRefresh}
+        />
+      )}
     </div>
   );
 }

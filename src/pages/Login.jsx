@@ -6,7 +6,7 @@ export default function Login() {
     await signIn.social({
       provider: "google",
       callbackURL: "https://basa-sajai-frontend.vercel.app/",
-      //   callbackURL: "http://localhost:5173/",
+      // callbackURL: "http://localhost:5173/",
     });
   };
 
