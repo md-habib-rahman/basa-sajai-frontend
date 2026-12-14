@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from "react";
-import { FiX, FiPlus } from "react-icons/fi";
+import React, { useState, useEffect, useCallback } from "react";
+import { FiX, FiPlus, FiShield } from "react-icons/fi";
 import CustomerAutosuggest from "./CustomerAutosuggest";
+import FraudCheckCard from "./FraudCheckCard";
+import { checkCustomerFraudRisk } from "../../api/fraudCheck.api";
 
 export default function OrderModal({
   isOpen,
@@ -14,12 +16,71 @@ export default function OrderModal({
 }) {
   const [deliveryZone, setDeliveryZone] = useState("INSIDE_DHAKA");
 
+  // Fraud check states
+  const [fraudData, setFraudData] = useState(null);
+  const [fraudLoading, setFraudLoading] = useState(false);
+  const [fraudError, setFraudError] = useState("");
+  const [lastCheckedPhone, setLastCheckedPhone] = useState("");
+
   useEffect(() => {
     const fee = formData.deliveryFee ?? 80;
     if (fee === 80) setDeliveryZone("INSIDE_DHAKA");
     else if (fee === 150) setDeliveryZone("OUTSIDE_DHAKA");
     else setDeliveryZone("CUSTOM");
   }, [formData.deliveryFee]);
+
+  const runFraudCheck = useCallback(
+    async (phoneToCheck, force = false) => {
+      const clean = String(phoneToCheck || "").trim();
+      if (!/^01[3-9]\d{8}$/.test(clean)) {
+        setFraudData(null);
+        setFraudError("");
+        return;
+      }
+
+      if (!force && clean === lastCheckedPhone) return;
+
+      try {
+        setFraudLoading(true);
+        setFraudError("");
+        const res = await checkCustomerFraudRisk(clean);
+        if (res.success) {
+          setFraudData(res.data);
+          setLastCheckedPhone(clean);
+        } else {
+          setFraudError(res.message || "Could not verify customer history.");
+        }
+      } catch (err) {
+        setFraudError(
+          err?.response?.data?.message || "Failed to fetch fraud check data.",
+        );
+      } finally {
+        setFraudLoading(false);
+      }
+    },
+    [lastCheckedPhone],
+  );
+
+  // Auto-run fraud check when a valid 11-digit BD number is entered or auto-filled
+  useEffect(() => {
+    if (!isOpen) {
+      setFraudData(null);
+      setFraudError("");
+      setLastCheckedPhone("");
+      return;
+    }
+
+    const phone = (formData.customerPhone || "").trim();
+    if (/^01[3-9]\d{8}$/.test(phone)) {
+      const timer = setTimeout(() => {
+        runFraudCheck(phone);
+      }, 350);
+      return () => clearTimeout(timer);
+    } else {
+      setFraudData(null);
+      setFraudError("");
+    }
+  }, [formData.customerPhone, isOpen, runFraudCheck]);
 
   if (!isOpen) return null;
 
@@ -94,6 +155,10 @@ export default function OrderModal({
     itemsGrossTotal - grandTotalDiscount + Number(formData.deliveryFee || 0),
   );
 
+  const isPhoneValid = /^01[3-9]\d{8}$/.test(
+    (formData.customerPhone || "").trim(),
+  );
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
       <div className="bg-white border border-slate-200 rounded-2xl max-w-2xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
@@ -116,23 +181,44 @@ export default function OrderModal({
             <label className="text-[11px] font-medium text-slate-600 block mb-1">
               Customer Phone *
             </label>
-            <input
-              type="tel"
-              required
-              inputMode="numeric"
-              placeholder="01XXXXXXXXX"
-              pattern="01[3-9][0-9]{8}"
-              title="11-digit Bangladeshi mobile number, e.g. 01712345678"
-              value={formData.customerPhone || ""}
-              onChange={(e) =>
-                setFormData((prev) => ({
-                  ...prev,
-                  customerPhone: e.target.value.trim(),
-                }))
-              }
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-800"
-            />
+            <div className="flex gap-2">
+              <input
+                type="tel"
+                required
+                inputMode="numeric"
+                placeholder="01XXXXXXXXX"
+                pattern="01[3-9][0-9]{8}"
+                title="11-digit Bangladeshi mobile number, e.g. 01712345678"
+                value={formData.customerPhone || ""}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    customerPhone: e.target.value.trim(),
+                  }))
+                }
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-800"
+              />
+              <button
+                type="button"
+                disabled={!isPhoneValid || fraudLoading}
+                onClick={() => runFraudCheck(formData.customerPhone, true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors disabled:opacity-40 shrink-0"
+              >
+                <FiShield className="w-3.5 h-3.5" />
+                {fraudLoading ? "Checking..." : "Check Risk"}
+              </button>
+            </div>
           </div>
+
+          {/* Fraud Check Decision & Courier Breakdown Card */}
+          {(fraudLoading || fraudData || fraudError) && (
+            <FraudCheckCard
+              data={fraudData}
+              loading={fraudLoading}
+              error={fraudError}
+              onRetry={() => runFraudCheck(formData.customerPhone, true)}
+            />
+          )}
 
           <div>
             <label className="text-[11px] font-medium text-slate-600 block mb-1">
