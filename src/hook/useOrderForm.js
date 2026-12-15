@@ -11,18 +11,30 @@ import {
 export default function useOrderForm({ onSaved } = {}) {
   const [isOpen, setIsOpen] = useState(false);
   const [editingOrderId, setEditingOrderId] = useState(null);
-  const [formData, setFormData] = useState(emptyOrderForm());
+  const [formData, setFormData] = useState({
+    ...emptyOrderForm(),
+    referenceImages: [],
+    newImageFiles: [],
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const openCreate = () => {
     setEditingOrderId(null);
-    setFormData(emptyOrderForm());
+    setFormData({
+      ...emptyOrderForm(),
+      referenceImages: [],
+      newImageFiles: [],
+    });
     setIsOpen(true);
   };
 
   const openEdit = (order) => {
     setEditingOrderId(order.id);
-    setFormData(orderToForm(order));
+    setFormData({
+      ...orderToForm(order),
+      referenceImages: order.referenceImages || [],
+      newImageFiles: [],
+    });
     setIsOpen(true);
   };
 
@@ -31,11 +43,15 @@ export default function useOrderForm({ onSaved } = {}) {
     setEditingOrderId(null);
   };
 
-  const submit = async (e) => {
+  const submit = async (e, uploadedReferenceImages) => {
     e.preventDefault();
     try {
       setSubmitting(true);
-      const payload = buildOrderPayload(formData);
+      const payload = {
+        ...buildOrderPayload(formData),
+        referenceImages:
+          uploadedReferenceImages ?? formData.referenceImages ?? [],
+      };
 
       if (editingOrderId) {
         await api.put(`/orders/${editingOrderId}`, payload);

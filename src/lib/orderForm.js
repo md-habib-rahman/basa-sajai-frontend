@@ -15,6 +15,8 @@ export const emptyOrderForm = () => ({
   deliveryFee: DEFAULT_DELIVERY_FEE,
   otherDiscount: 0,
   notes: "",
+  referenceImages: [],
+  newImageFiles: [],
   items: [emptyItem()],
 });
 
@@ -43,18 +45,26 @@ export const orderToForm = (order) => {
     deliveryFee: order.deliveryFee ?? DEFAULT_DELIVERY_FEE,
     otherDiscount: Math.max(0, (order.discountAmount || 0) - itemDiscountTotal),
     notes: order.notes || "",
+    referenceImages: Array.isArray(order.referenceImages)
+      ? order.referenceImages
+      : [],
+    newImageFiles: [],
     items,
   };
 };
 
 // The server recalculates every total; discountAmount is kept for older API versions.
-export const buildOrderPayload = (formData) => {
+export const buildOrderPayload = (formData, uploadedReferenceImages) => {
   const totalItemDiscounts = formData.items.reduce(
     (sum, row) => sum + Number(row.itemDiscount || 0),
     0,
   );
+
+  const { newImageFiles, ...rest } = formData;
+
   return {
-    ...formData,
+    ...rest,
+    referenceImages: uploadedReferenceImages ?? formData.referenceImages ?? [],
     discountAmount: totalItemDiscounts + Number(formData.otherDiscount || 0),
   };
 };

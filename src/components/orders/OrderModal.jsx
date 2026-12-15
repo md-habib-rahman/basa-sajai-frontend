@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { FiX, FiPlus, FiShield } from "react-icons/fi";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { FiX, FiPlus, FiShield, FiImage, FiTrash2, FiUpload } from "react-icons/fi";
 import CustomerAutosuggest from "./CustomerAutosuggest";
 import FraudCheckCard from "./FraudCheckCard";
 import { checkCustomerFraudRisk } from "../../api/fraudCheck.api";
+import { uploadToImgBB } from "../../lib/imgbb";
 
 export default function OrderModal({
   isOpen,
@@ -15,6 +16,9 @@ export default function OrderModal({
   submitting,
 }) {
   const [deliveryZone, setDeliveryZone] = useState("INSIDE_DHAKA");
+  const [uploadingImages, setUploadingImages] = useState(false);
+  const [newPreviews, setNewPreviews] = useState([]);
+  const fileInputRef = useRef(null);
 
   // Fraud check states
   const [fraudData, setFraudData] = useState(null);
@@ -28,6 +32,17 @@ export default function OrderModal({
     else if (fee === 150) setDeliveryZone("OUTSIDE_DHAKA");
     else setDeliveryZone("CUSTOM");
   }, [formData.deliveryFee]);
+
+  // Generate & clean up local preview URLs for newly chosen/pasted files
+  useEffect(() => {
+    const files = formData.newImageFiles || [];
+    const urls = files.map((file) => URL.createObjectURL(file));
+    setNewPreviews(urls);
+
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [formData.newImageFiles]);
 
   const runFraudCheck = useCallback(
     async (phoneToCheck, force = false) => {
@@ -52,16 +67,15 @@ export default function OrderModal({
         }
       } catch (err) {
         setFraudError(
-          err?.response?.data?.message || "Failed to fetch fraud check data.",
+          err?.response?.data?.message || "Failed to fetch fraud check data."
         );
       } finally {
         setFraudLoading(false);
       }
     },
-    [lastCheckedPhone],
+    [lastCheckedPhone]
   );
 
-  // Auto-run fraud check when a valid 11-digit BD number is entered or auto-filled
   useEffect(() => {
     if (!isOpen) {
       setFraudData(null);
@@ -82,7 +96,106 @@ export default function OrderModal({
     }
   }, [formData.customerPhone, isOpen, runFraudCheck]);
 
+  const appendImageFiles = useCallback(
+    (incomingFiles) => {
+      const existingCount = (formData.referenceImages || []).length;
+      const currentNew = formData.newImageFiles || [];
+      const remainingSlots = Math.max(0, 5 - (existingCount + currentNew.length));
+
+      if (remainingSlots === 0) return;
+
+      const accepted = Array.from(incomingFiles).slice(0, remainingSlots);
+      setFormData((prev) => ({
+        ...prev,
+        newImageFiles: [...(prev.newImageFiles || []), ...accepted],
+      }));
+    },
+    [formData.referenceImages, formData.newImageFiles, setFormData]
+  );
+
+  // Support Ctrl+V image paste anywhere inside the modal
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handlePaste = (e) => {
+      const clipboardItems = e.clipboardData?.items || [];
+      const pastedFiles = [];
+
+      for (let i = 0; i < clipboardItems.length; i++) {
+        if (clipboardItems[i].type.startsWith("image/")) {
+          const file = clipboardItems[i].getAsFile();
+          if (file) pastedFiles.push(file);
+        }
+      }
+
+      if (pastedFiles.length > 0) {
+        appendImageFiles(pastedFiles);
+      }
+    };
+
+    window.addEventListener("paste", handlePaste);
+    return () => window.removeEventListener("paste", handlePaste);
+  }, [isOpen, appendImageFiles]);
+
   if (!isOpen) return null;
+
+  const handleFileSelect = (e) => {
+    if (e.target.files?.length) {
+      appendImageFiles(e.target.files);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveSavedImage = (idxToRemove) => {
+    setFormData((prev) => ({
+      ...prev,
+      referenceImages: (prev.referenceImages || []).filter(
+        (_, i) => i !== idxToRemove
+      ),
+    }));
+  };
+
+  const handleRemoveNewImage = (idxToRemove) => {
+    setFormData((prev) => ({
+      ...prev,
+      newImageFiles: (prev.newImageFiles || []).filter(
+        (_, i) => i !== idxToRemove
+      ),
+    }));
+  };
+
+  // Upload pending images to ImgBB first, then forward merged URLs to parent onSubmit
+  const handleFormSubmit = async (e) => {
+    e.preventDefault();
+
+    const filesToUpload = formData.newImageFiles || [];
+    if (filesToUpload.length === 0) {
+      onSubmit(e, formData.referenceImages || []);
+      return;
+    }
+
+    try {
+      setUploadingImages(true);
+      const uploadedUrls = await Promise.all(
+        filesToUpload.map((file) => uploadToImgBB(file))
+      );
+
+      const mergedUrls = [...(formData.referenceImages || []), ...uploadedUrls];
+
+      setFormData((prev) => ({
+        ...prev,
+        referenceImages: mergedUrls,
+        newImageFiles: [],
+      }));
+
+      onSubmit(e, mergedUrls);
+    } catch (err) {
+      console.error("ImgBB upload failed:", err);
+      alert(err.message || "Failed to upload reference images.");
+    } finally {
+      setUploadingImages(false);
+    }
+  };
 
   const handleAddItemRow = () => {
     setFormData((prev) => ({
@@ -144,7 +257,7 @@ export default function OrderModal({
 
   const totalItemDiscounts = formData.items.reduce(
     (sum, row) => sum + Number(row.itemDiscount || 0),
-    0,
+    0
   );
 
   const grandTotalDiscount =
@@ -152,12 +265,16 @@ export default function OrderModal({
 
   const calculatedGrandTotal = Math.max(
     0,
-    itemsGrossTotal - grandTotalDiscount + Number(formData.deliveryFee || 0),
+    itemsGrossTotal - grandTotalDiscount + Number(formData.deliveryFee || 0)
   );
 
   const isPhoneValid = /^01[3-9]\d{8}$/.test(
-    (formData.customerPhone || "").trim(),
+    (formData.customerPhone || "").trim()
   );
+
+  const savedImages = formData.referenceImages || [];
+  const totalImagesCount = savedImages.length + newPreviews.length;
+  const isBusy = submitting || uploadingImages;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
@@ -174,7 +291,7 @@ export default function OrderModal({
           </button>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4">
+        <form onSubmit={handleFormSubmit} className="space-y-4">
           <CustomerAutosuggest formData={formData} setFormData={setFormData} />
 
           <div>
@@ -210,7 +327,6 @@ export default function OrderModal({
             </div>
           </div>
 
-          {/* Fraud Check Decision & Courier Breakdown Card */}
           {(fraudLoading || fraudData || fraudError) && (
             <FraudCheckCard
               data={fraudData}
@@ -270,7 +386,7 @@ export default function OrderModal({
               const lineCalculatedPrice = Math.max(
                 0,
                 effectiveUnitCost * Number(row.quantity || 1) -
-                  Number(row.itemDiscount || 0),
+                  Number(row.itemDiscount || 0)
               );
 
               return (
@@ -358,6 +474,91 @@ export default function OrderModal({
                 </div>
               );
             })}
+          </div>
+
+          {/* Product Reference Images (ImgBB + Ctrl+V Paste) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold text-slate-700 flex items-center gap-1.5">
+                <FiImage className="w-3.5 h-3.5 text-slate-500" />
+                Product Reference Images ({totalImagesCount}/5)
+              </label>
+              <span className="text-[10px] text-slate-400">
+                Upload or press{" "}
+                <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-200 rounded">
+                  Ctrl+V
+                </kbd>{" "}
+                to paste screenshot
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 p-3 bg-slate-50/80 border border-dashed border-slate-300 rounded-xl">
+              {/* Saved ImgBB URLs */}
+              {savedImages.map((imgUrl, idx) => (
+                <div
+                  key={`saved-${idx}`}
+                  className="relative group w-16 h-16 rounded-lg overflow-hidden border border-slate-200 bg-white shadow-2xs"
+                >
+                  <img
+                    src={imgUrl}
+                    alt={`Reference ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSavedImage(idx)}
+                    title="Remove image"
+                    className="absolute inset-0 bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                  >
+                    <FiTrash2 className="w-4 h-4 text-rose-300" />
+                  </button>
+                </div>
+              ))}
+
+              {/* Pending Local Previews (Upload to ImgBB on Submit) */}
+              {newPreviews.map((previewUrl, idx) => (
+                <div
+                  key={`new-${idx}`}
+                  className="relative group w-16 h-16 rounded-lg overflow-hidden border-2 border-emerald-400/70 bg-white shadow-2xs"
+                >
+                  <img
+                    src={previewUrl}
+                    alt={`New upload ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveNewImage(idx)}
+                    title="Remove image"
+                    className="absolute inset-0 bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                  >
+                    <FiTrash2 className="w-4 h-4 text-rose-300" />
+                  </button>
+                </div>
+              ))}
+
+              {/* Upload Trigger */}
+              {totalImagesCount < 5 && (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleFileSelect}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-16 h-16 rounded-lg border border-dashed border-slate-300 hover:border-slate-500 hover:bg-white transition-colors flex flex-col items-center justify-center gap-1 text-slate-500"
+                  >
+                    <FiUpload className="w-4 h-4" />
+                    <span className="text-[10px] font-medium">Upload</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Delivery Zone, Delivery Charge, and Other Discount */}
@@ -466,22 +667,25 @@ export default function OrderModal({
             <button
               type="button"
               onClick={onClose}
+              disabled={isBusy}
               className="px-3.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 rounded-xl"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-xl"
+              disabled={isBusy}
+              className="px-4 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-xl disabled:opacity-50"
             >
-              {submitting
-                ? editingOrderId
-                  ? "Updating..."
-                  : "Creating..."
-                : editingOrderId
-                  ? "Update Order"
-                  : "Confirm Order"}
+              {uploadingImages
+                ? "Uploading Photos..."
+                : submitting
+                  ? editingOrderId
+                    ? "Updating..."
+                    : "Creating..."
+                  : editingOrderId
+                    ? "Update Order"
+                    : "Confirm Order"}
             </button>
           </div>
         </form>
